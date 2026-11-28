@@ -271,7 +271,7 @@ footer a{color:var(--accent)}
   </section>
 
   <footer>
-    天気データ：<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>（気象庁などのモデルをもとにした予報）。体感温度は気温・湿度・風から計算した値です。服装は目安なので、寒がり・暑がりに合わせて調整してください。<br><a href="https://hibitool.com/">トップページ</a>　<a href="https://hibitool.com/privacy.html">プライバシーポリシー</a>
+    天気データ：<a href="https://www.met.no/" target="_blank" rel="noopener">MET Norway</a>（ノルウェー気象研究所、CC BY 4.0）の予報をもとに hibitool が計算。体感温度は気温・湿度・風から計算した値です。服装は目安なので、寒がり・暑がりに合わせて調整してください。<br><a href="https://hibitool.com/">トップページ</a>　<a href="https://hibitool.com/privacy.html">プライバシーポリシー</a>
   </footer>
 </div>
 
@@ -376,7 +376,8 @@ function fillTabs(){
   t.innerHTML = DAYNAME.map((n,i) => {
     let label = n;
     if(data){ const d = new Date(data.daily.time[i]+"T00:00"); label += `<small>${d.getMonth()+1}/${d.getDate()}${i===0 ? "" : `（${WEEK[d.getDay()]}）`}</small>`; }
-    return `<button class="tab${i===0?" past":""}" role="tab" type="button" aria-selected="${i===dayIdx}" data-i="${i}">${label}</button>`;
+    const none = data && data.daily.temperature_2m_max[i]==null;  // 昨日の記録がまだないとき
+    return `<button class="tab${i===0?" past":""}" role="tab" type="button" aria-selected="${i===dayIdx}" data-i="${i}"${none?" disabled title=\"昨日の天気の記録がありません\"":""}>${label}</button>`;
   }).join("");
   t.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => { dayIdx = +b.dataset.i; coordIdx = 0; fillTabs(); render(); }));
 }
@@ -385,14 +386,13 @@ function showStatus(msg, err){ $("main").innerHTML = `<div class="status${err?" 
 
 async function fetchWeather(){
   showStatus(`${place.name}の天気を読み込んでいます…`);
-  const u = "https://api.open-meteo.com/v1/forecast?latitude="+place.lat+"&longitude="+place.lon+
-    "&hourly=temperature_2m,apparent_temperature,precipitation_probability,weather_code,wind_speed_10m"+
-    "&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_probability_max,precipitation_sum,uv_index_max,wind_speed_10m_max"+
-    "&timezone=Asia%2FTokyo&past_days=1&forecast_days=7&wind_speed_unit=ms";
+  // 天気は MET Norway の予報を hibitool の中継（push.hibitool.com/wx）で受け取る（中身は Open-Meteo と同じ並び）
+  const u = "https://push.hibitool.com/wx?lat="+place.lat+"&lon="+place.lon+"&past_days=1&forecast_days=7";
   try{
     const res = await fetch(u);
     if(!res.ok) throw new Error(res.status);
     data = await res.json();
+    if(dayIdx===0 && data.daily.temperature_2m_max[0]==null) dayIdx = 1;
     fillTabs(); render(); renderWeek();
   }catch(err){
     showStatus("天気を読み込めませんでした。インターネットにつながっているか確かめて、ページを開き直してください。", true);
