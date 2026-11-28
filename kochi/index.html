@@ -713,9 +713,11 @@ function headline(day, outerT){
 function plan(i, who){
   const H = data.hourly, D = data.daily, s = i*24;
   const hr = (a,b,k) => H[k].slice(s+a, s+b+1).filter(v => v!=null);
-  const dayFeel = avg(hr(10,17,"apparent_temperature"));
-  const mornFeel = Math.min(...hr(7,9,"apparent_temperature"));
-  const eveFeel = Math.min(...hr(18,21,"apparent_temperature"));
+  // 予報の始まりより前の時刻（今朝など）は、記録がまだないことがあるので近い時間で代用する
+  const mn = a => a.length ? Math.min(...a) : null;
+  const dayFeel = avg(hr(10,17,"apparent_temperature").length ? hr(10,17,"apparent_temperature") : hr(0,23,"apparent_temperature"));
+  const mornFeel = mn(hr(7,9,"apparent_temperature")) ?? mn(hr(5,12,"apparent_temperature")) ?? mn(hr(18,23,"apparent_temperature")) ?? dayFeel;
+  const eveFeel = mn(hr(18,21,"apparent_temperature")) ?? mn(hr(16,23,"apparent_temperature")) ?? dayFeel;
   const outerT = Math.min(mornFeel, eveFeel);
   const rainP = Math.max(0, ...hr(6,21,"precipitation_probability"));
   const rainSum = D.precipitation_sum[i] || 0;
