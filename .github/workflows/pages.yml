@@ -1,0 +1,41 @@
+# 公開（GitHub Pages）と、毎朝の予報の書き込み
+# ・main に push したとき、毎朝5時半・夕方5時（日本時間）、手動で、公開し直す
+# ・公開の直前に scripts/daily.py が各ページに今日・明日の予報を書き込む（リポジトリにはコミットしない）
+name: 公開と毎朝の予報
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "30 20 * * *"   # 毎朝 5:30（日本時間）
+    - cron: "0 8 * * *"     # 夕方 17:00（日本時間）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 今日・明日の予報をページに書き込む
+        run: python scripts/daily.py
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4
