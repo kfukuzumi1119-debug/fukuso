@@ -1,5 +1,6 @@
 # 公開（GitHub Pages）と、毎朝の予報の書き込み
 # ・main に push したとき、毎朝5時半・夕方5時（日本時間）、手動で、公開し直す
+# ・毎回の最後に、この自動実行を「有効」にし直す（60日間変更がなくても止まらないように）
 # ・公開の直前に scripts/daily.py が各ページに今日・明日の予報を書き込む（リポジトリにはコミットしない）
 name: 公開と毎朝の予報
 
@@ -15,6 +16,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write   # 下の「止めない」ために、この自動実行を有効にし直す
 
 concurrency:
   group: pages
@@ -39,3 +41,9 @@ jobs:
           path: .
       - id: deployment
         uses: actions/deploy-pages@v4
+      # GitHub は公開リポジトリで60日間変更がないと schedule を止める。毎回「有効」にし直して時計をリセットする
+      - name: 自動実行を止めないように有効にし直す
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/pages.yml/enable"
