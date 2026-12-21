@@ -383,6 +383,25 @@ function fillTabs(){
 
 function showStatus(msg, err){ $("main").innerHTML = `<div class="status${err?" err":""}">${esc(msg)}</div>`; }
 
+// 時間ごとのデータの抜け（null）を前後の値で埋める。気温などは直線で結び、天気・雨は近いほうの値を使う
+function fillGaps(H){
+  const lin = ["temperature_2m","apparent_temperature","relative_humidity_2m","wind_speed_10m","cloud_cover","uv_index_clear_sky","shortwave_radiation"];
+  const near = ["precipitation","precipitation_probability","weather_code","snowfall","visibility","wind_direction_10m"];
+  const fill = (a, interp) => {
+    if(!a) return;
+    const idx = []; a.forEach((v,i)=>{ if(v!=null) idx.push(i); });
+    if(!idx.length) return;
+    for(let i=0;i<a.length;i++){
+      if(a[i]!=null) continue;
+      let p=-1, n=-1;
+      for(const j of idx){ if(j<i) p=j; else { n=j; break; } }
+      if(p<0) a[i]=a[n]; else if(n<0) a[i]=a[p];
+      else a[i] = interp ? Math.round((a[p]+(a[n]-a[p])*(i-p)/(n-p))*10)/10 : (i-p<=n-i ? a[p] : a[n]);
+    }
+  };
+  lin.forEach(k=>fill(H[k],true)); near.forEach(k=>fill(H[k],false));
+}
+
 async function fetchWeather(){
   showStatus(`${place.name}の天気を読み込んでいます…`);
   // 天気は MET Norway の予報を hibitool の中継（push.hibitool.com/wx）で受け取る（中身は Open-Meteo と同じ並び）
@@ -391,6 +410,7 @@ async function fetchWeather(){
     const res = await fetch(u);
     if(!res.ok) throw new Error(res.status);
     data = await res.json();
+    fillGaps(data.hourly);
     if(dayIdx===0 && data.daily.temperature_2m_max[0]==null) dayIdx = 1;
     fillTabs(); render(); renderWeek();
   }catch(err){
