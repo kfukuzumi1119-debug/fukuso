@@ -88,6 +88,51 @@ def put(path, mark, html):
 STYLE = '<style>.dly{background:var(--paper,#fff);border:1px solid var(--line,#cfd9e0);padding:12px 14px;margin:0}.dly h2{font-size:18px;margin:0 0 6px}.dly table{border-collapse:collapse;width:100%;font-size:14px}.dly th,.dly td{padding:6px 8px;border-bottom:1px solid var(--line,#cfd9e0);text-align:left;vertical-align:top}.dly th{white-space:nowrap;color:var(--muted,#5b6a76);font-size:13px}.dly p{margin:6px 0 0;font-size:13px;color:var(--muted,#5b6a76)}.dly .s{font-size:15px;color:inherit}</style>'
 UPD = f'<p>{NOW.month}月{NOW.day}日 {NOW.hour}時ごろ更新。気象庁などの予報をもとに自動で作成しています（時間ごとの最新の予報は上の表示で）。</p>'
 
+def esc(x):
+    return x.replace('&', '&amp;').replace('"', '&quot;').replace('<', '&lt;')
+
+def set_meta(path, title, desc):
+    """検索結果に出る見出しと説明文を、その日の予報入りに書きかえる"""
+    p = os.path.join(ROOT, path)
+    if not os.path.exists(p): return
+    s = io.open(p, encoding='utf-8').read()
+    t, d = esc(title), esc(desc)
+    s2 = re.sub(r'<title>.*?</title>', lambda m: f'<title>{t}</title>', s, count=1, flags=re.S)
+    s2 = re.sub(r'<meta name="description" content="[^"]*">', lambda m: f'<meta name="description" content="{d}">', s2, count=1)
+    s2 = re.sub(r'<meta property="og:title" content="[^"]*">', lambda m: f'<meta property="og:title" content="{t}">', s2, count=1)
+    s2 = re.sub(r'<meta property="og:description" content="[^"]*">', lambda m: f'<meta property="og:description" content="{d}">', s2, count=1)
+    if s2 != s:
+        io.open(p, 'w', encoding='utf-8', newline='\n').write(s2)
+
+# 夕方の更新（15時以降）は「明日」を見出しにする（夜に「明日の服装」で調べる人が多いため）
+TD = 1 if NOW.hour >= 15 else 0
+TDW = '明日' if TD else '今日'
+def mday(d):
+    t = NOW + datetime.timedelta(days=d)
+    return f'{t.month}/{t.day}（{WD[t.weekday()]}）'
+def mshort(d):
+    t = NOW + datetime.timedelta(days=d)
+    return f'{t.month}/{t.day}'
+WASH_S = {'部屋干し': '部屋干し向き', '外干しは午前中に（急な雨に注意）': '外干しは午前中', '外干しOK・よく乾く': '外干しOK・よく乾く', '外干しOK': '外干しOK'}
+
+def city_meta(name, slug, R):
+    x = R[TD] or R[0]
+    d = TD if R[TD] else 0
+    w = '明日' if d else '今日'
+    wear = f'{x["top"]}でOK' if x['outer'] == 'いらない' else f'上着は{x["outer"].split("・")[0].split("＋")[0]}'
+    title = f'{name}の{w}の服装 {mshort(d)}｜{x["wx"]}{x["hi"]}℃、{wear}'
+    desc = f'{name}の{w}{mday(d)}は{x["wx"]}、最高{x["hi"]}℃・最低{x["lo"]}℃、降水確率{x["pop"]}%。日中は{x["top"]}、朝晩の上着は{x["outer"]}。傘は{x["kasa"]}。子どもの服や1週間の天気、時間ごとの気温も。'
+    set_meta(f'{slug}/index.html', title, desc)
+
+def sentaku_meta(name, slug, R):
+    x = R[TD] or R[0]
+    d = TD if R[TD] else 0
+    w = '明日' if d else '今日'
+    fu = '布団も干せる' if x['futon'].startswith('干せる') else '布団は干さない方が◎'
+    title = f'{name}の洗濯指数 {mshort(d)}｜{w}は{WASH_S.get(x["wash"], x["wash"])}・{fu}'
+    desc = f'{name}で{w}{mday(d)}、洗濯物を外に干しても大丈夫？ 答えは「{x["wash"]}」。布団は{x["futon"]}。{x["wx"]}、最高{x["hi"]}℃、降水確率{x["pop"]}%、昼の湿度{x["rh"]}%。干せる時間帯・乾く時間・取り込む時刻も表示。'
+    set_meta(f'sentaku/{slug}/index.html', title, desc)
+
 def city_block(name, slug, R):
     t, m = R[0], R[1]
     s = f'<section class="dly" id="daily">{STYLE}<h2>{name}の{dlabel(0)}の服装</h2>'
@@ -101,7 +146,7 @@ def city_block(name, slug, R):
             if lab == '子どもの服': return f'{x["ktop"]}（上着：{x["kout"]}）'
             return x[k]
         s += f'<tr><th>{lab}</th><td>{cell(t)}</td>' + (f'<td>{cell(m)}</td>' if m else '') + '</tr>'
-    s += f'</table><p>気温ごとの服装は<a href="../kion/{max(0, min(35, t["hi"]))}/">{t["hi"]}度の服装</a>も参考に。</p>{UPD}</section>'
+    s += f'</table><p>気温ごとの服装は<a href="../kion/{max(0, min(35, t["hi"]))}/">{t["hi"]}度の服装</a>も参考に。洗濯物を外に干せるかは<a href="../sentaku/{slug}/">{name}の洗濯指数</a>で。</p>{UPD}</section>'
     return s
 
 def sentaku_block(name, slug, R):
@@ -111,7 +156,7 @@ def sentaku_block(name, slug, R):
     s += '<table><tr><th></th><th>今日</th>' + ('<th>明日</th>' if m else '') + '</tr>'
     for lab, f in [('洗濯物', lambda x: x['wash']), ('布団の外干し', lambda x: x['futon']), ('天気', lambda x: x['wx']), ('最高気温', lambda x: f'{x["hi"]}℃'), ('降水確率', lambda x: f'{x["pop"]}%'), ('昼の湿度', lambda x: f'{x["rh"]}%')]:
         s += f'<tr><th>{lab}</th><td>{f(t)}</td>' + (f'<td>{f(m)}</td>' if m else '') + '</tr>'
-    s += f'</table>{UPD}</section>'
+    s += f'</table><p>今日なにを着るかは<a href="../../{slug}/">{name}の今日の服装</a>で。</p>{UPD}</section>'
     return s
 
 def main():
@@ -127,6 +172,7 @@ def main():
         res[slug] = (name, R)
         put(f'{slug}/index.html', 'DAILY', city_block(name, slug, R))
         put(f'sentaku/{slug}/index.html', 'DAILY', sentaku_block(name, slug, R))
+        city_meta(name, slug, R); sentaku_meta(name, slug, R)
         time.sleep(0.3)
     # 全国の一覧
     rows = ''.join(f'<tr><th><a href="{s}/">{n}</a></th><td>{R[0]["wx"]}</td><td>{R[0]["hi"]}℃／{R[0]["lo"]}℃</td><td>{R[0]["pop"]}%</td><td>{R[0]["top"]}</td><td>{R[0]["outer"]}</td></tr>' for s, (n, R) in res.items())
