@@ -46,6 +46,43 @@ def avg(a):
     a = [x for x in a if x is not None]
     return sum(a) / len(a) if a else None
 
+import math
+def hour_score(T, RH, ws, rad, pp, pr):
+    """ページ（sentaku/index.html の hourScore）と同じ乾きやすさ"""
+    if pr >= 0.3 or pp >= 60: return 0, True
+    es = 0.6108 * math.exp(17.27 * T / (T + 237.3))
+    vpd = es * (1 - RH / 100)
+    sc = min(vpd / 1.6, 1) * 45 + min(ws / 4, 1) * 20 + min(rad / 650, 1) * 35
+    if pp >= 40: sc *= 0.45
+    elif pp >= 30: sc *= 0.7
+    return sc, pp >= 50
+
+def futon_judge(H, s, d):
+    """ページの布団干しの判定と同じ（花粉・黄砂の割り引きは除く）：9時〜取り込み目安で、雨なし・乾きやすさ35以上・湿度65%未満が続く一番長い区間"""
+    m = (NOW + datetime.timedelta(days=d)).month
+    last = 15 if m in (11, 12, 1) else 16
+    best = cur = None
+    for h in range(9, last):
+        i = s + h
+        g = lambda k: (H.get(k) or [None] * (i + 1))[i]
+        T, RH, ws, rad, pp, pr = g('temperature_2m'), g('relative_humidity_2m'), g('wind_speed_10m'), g('shortwave_radiation'), g('precipitation_probability') or 0, g('precipitation') or 0
+        ok = False
+        if None not in (T, RH, ws, rad):
+            sc, rain = hour_score(T, RH, ws, rad, pp, pr)
+            ok = (not rain) and pr < 0.3 and pp < 40 and sc >= 35 and RH < 65
+        if ok:
+            if not cur: cur = [h, h, 0, 0]
+            cur[1] = h; cur[2] += RH; cur[3] += 1
+        else:
+            if cur and (not best or cur[3] > best[3]): best = cur
+            cur = None
+    if cur and (not best or cur[3] > best[3]): best = cur
+    if best and best[3] >= 4 and best[2] / best[3] < 60:
+        return f'◎ 干せる（{best[0]}〜{min(best[1] + 1, 15)}時）', 'ok'
+    if best and best[3] >= 2:
+        return f'○ 短めなら干せる（{best[0]}〜{best[1] + 1}時）', 'mid'
+    return '× 干さないほうがいい', 'ng'
+
 def summarize(w, d):
     """d 日目（0=今日・1=明日）の要点"""
     H, Dl = w['hourly'], w['daily']
@@ -64,11 +101,11 @@ def summarize(w, d):
     elif pop >= 30: wash = '外干しは午前中に（急な雨に注意）'
     elif rh < 60 and hi >= 15: wash = '外干しOK・よく乾く'
     else: wash = '外干しOK'
-    futon = '干せる（10〜14時）' if (not wet and pop < 20 and rh < 65) else '干さないほうがいい'
+    futon, fl = futon_judge(H, s, d)
     ti, oi = band(day, [27, 23, 19, 15, 11, 6]), band(outer, [21, 17, 13, 9, 4])
     kti, koi = band(day + 3, [27, 23, 19, 15, 11, 6]), band(outer + 3, [21, 17, 13, 9, 4])
     kasa = '傘を持って' if pop >= 50 else '折りたたみ傘があると安心' if pop >= 30 else 'いらない'
-    return dict(hi=round(hi), lo=round(lo), pop=pop, wx=wword(Dl['weather_code'][d]), top=TOPS[ti], outer=OUTERS[oi], ktop=KTOPS[kti], kout=KOUT[koi], kasa=kasa, wash=wash, futon=futon, rh=round(rh))
+    return dict(hi=round(hi), lo=round(lo), pop=pop, wx=wword(Dl['weather_code'][d]), top=TOPS[ti], outer=OUTERS[oi], ktop=KTOPS[kti], kout=KOUT[koi], kasa=kasa, wash=wash, futon=futon, fl=fl, rh=round(rh))
 
 def dlabel(d):
     t = NOW + datetime.timedelta(days=d)
@@ -128,10 +165,28 @@ def sentaku_meta(name, slug, R):
     x = R[TD] or R[0]
     d = TD if R[TD] else 0
     w = '明日' if d else '今日'
-    fu = '布団も干せる' if x['futon'].startswith('干せる') else '布団は干さない方が◎'
+    fu = {'ok': '布団も干せる', 'mid': '布団は短めに', 'ng': '布団は干さない方がいい'}[x['fl']]
     title = f'{name}の洗濯指数 {mshort(d)}｜{w}は{WASH_S.get(x["wash"], x["wash"])}・{fu}'
     desc = f'{name}で{w}{mday(d)}、洗濯物を外に干しても大丈夫？ 答えは「{x["wash"]}」。布団は{x["futon"]}。{x["wx"]}、最高{x["hi"]}℃、降水確率{x["pop"]}%、昼の湿度{x["rh"]}%。干せる時間帯・乾く時間・取り込む時刻も表示。'
     set_meta(f'sentaku/{slug}/index.html', title, desc)
+
+def futon_meta(name, slug, R):
+    x = R[TD] or R[0]
+    d = TD if R[TD] else 0
+    w = '明日' if d else '今日'
+    title = f'{name}の布団干し指数 {mshort(d)}｜{w}は' + {'ok': '布団を干せる', 'mid': '短めなら干せる', 'ng': '布団を干さない方がいい'}[x['fl']] + ('' if x['fl'] == 'ng' else x['futon'][x['futon'].index('（'):])
+    desc = f'{name}で{w}{mday(d)}、布団を外に干しても大丈夫？ 答えは「{x["futon"]}」。{x["wx"]}、最高{x["hi"]}℃、降水確率{x["pop"]}%、昼の湿度{x["rh"]}%。干していい時間帯や花粉・黄砂の注意も表示。'
+    set_meta(f'sentaku/futon/{slug}/index.html', title, desc)
+
+def futon_block(name, slug, R):
+    t, m = R[0], R[1]
+    s = f'<section class="dly" id="daily">{STYLE}<h2>{name}で今日（{dlabel(0)}）布団を外に干せる？</h2>'
+    s += f'<p class="s">{name}の今日の布団干しは<b>{t["futon"]}</b>。{t["wx"]}、最高{t["hi"]}℃、降水確率は最大{t["pop"]}%、昼の湿度は{t["rh"]}%くらいです。</p>'
+    s += '<table><tr><th></th><th>今日</th>' + ('<th>明日</th>' if m else '') + '</tr>'
+    for lab, f in [('布団の外干し', lambda x: x['futon']), ('天気', lambda x: x['wx']), ('最高気温', lambda x: f'{x["hi"]}℃'), ('降水確率', lambda x: f'{x["pop"]}%'), ('昼の湿度', lambda x: f'{x["rh"]}%')]:
+        s += f'<tr><th>{lab}</th><td>{f(t)}</td>' + (f'<td>{f(m)}</td>' if m else '') + '</tr>'
+    s += f'</table>{UPD}</section>'
+    return s
 
 def city_block(name, slug, R):
     t, m = R[0], R[1]
@@ -172,7 +227,8 @@ def main():
         res[slug] = (name, R)
         put(f'{slug}/index.html', 'DAILY', city_block(name, slug, R))
         put(f'sentaku/{slug}/index.html', 'DAILY', sentaku_block(name, slug, R))
-        city_meta(name, slug, R); sentaku_meta(name, slug, R)
+        put(f'sentaku/futon/{slug}/index.html', 'DAILY', futon_block(name, slug, R))
+        city_meta(name, slug, R); sentaku_meta(name, slug, R); futon_meta(name, slug, R)
         time.sleep(0.3)
     # 全国の一覧
     rows = ''.join(f'<tr><th><a href="{s}/">{n}</a></th><td>{R[0]["wx"]}</td><td>{R[0]["hi"]}℃／{R[0]["lo"]}℃</td><td>{R[0]["pop"]}%</td><td>{R[0]["top"]}</td><td>{R[0]["outer"]}</td></tr>' for s, (n, R) in res.items())
